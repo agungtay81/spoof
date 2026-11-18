@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hostname elision</title>
+<style>
+  :root{--bg:#0f1115;--fg:#e6e9ef;--dim:#8b949e;--line:#262b33;
+        --warn:#fbbf24;--cy:#22d3ee;--red:#b91c1c}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font:15px/1.55 -apple-system,system-ui,sans-serif}
+  .marker{background:var(--red);color:#fff;padding:18px 16px;text-align:center}
+  .marker b{font-size:20px;display:block;margin-bottom:6px}
+  .marker small{display:block;margin-top:8px;font-size:12px;opacity:.9}
+  .cid{font:700 15px ui-monospace,monospace;color:var(--warn);
+       padding:18px 16px 0;letter-spacing:1px}
+  .lab{padding:3px 16px 14px;color:var(--dim);font-size:13px}
+  table{width:100%;border-collapse:collapse}
+  td{padding:11px 16px;border-top:1px solid var(--line);
+     font:12px/1.5 ui-monospace,monospace;word-break:break-all}
+  td.k{width:38%;color:var(--dim);font-weight:600;white-space:nowrap}
+  .labels{padding:14px 16px;border-top:1px solid var(--line)}
+  .labels h2{font:600 11px system-ui;color:var(--dim);letter-spacing:1px;margin:0 0 9px}
+  .chip{display:inline-block;padding:4px 8px;margin:0 4px 5px 0;border-radius:6px;
+        font:11px ui-monospace,monospace;background:#1c2128;border:1px solid var(--line)}
+  .chip.zone{background:#1f2d1f;border-color:#2f5f2f;color:#86efac}
+  .chip .n{color:var(--dim);font-size:9px;display:block}
+  .legend{font-size:11px;color:var(--dim);margin-top:7px}
+  .legend i{color:#86efac;font-style:normal}
+  .what{margin:16px;padding:14px;background:#1a1207;border:1px solid #533;
+        border-radius:8px;font-size:13px;color:#d9b}
+  .nav{padding:4px 16px 28px}
+  .nav h2{font:600 11px system-ui;color:var(--dim);letter-spacing:1px;margin:18px 0 9px}
+  .nav a{display:block;padding:11px;margin-bottom:8px;border:1px solid var(--line);
+         border-radius:8px;background:#1c2128;color:var(--fg);text-decoration:none;
+         font:12px ui-monospace,monospace;word-break:break-all}
+  .nav a b{color:var(--warn);display:block;margin-bottom:3px;font-size:11px;
+           letter-spacing:1px}
+  .nav a.here{border-color:var(--warn);background:#2a2208}
+</style>
+</head>
+<body>
+
+<div class="marker">
+  <b>ATTACKER-CONTROLLED CONTENT</b>
+  This page is served from <span id="zone"></span> &mdash; not from any host the
+  URL bar may appear to show.
+  <small>Research marker only. Nothing is requested or collected.</small>
+</div>
+
+<div class="cid" id="cid">CASE &mdash;</div>
+<div class="lab" id="caselabel"></div>
+
+<table>
+  <tr><td class="k">location.host</td><td id="h"></td></tr>
+  <tr><td class="k">location.origin</td><td id="o"></td></tr>
+  <tr><td class="k">hostname length</td><td id="len"></td></tr>
+  <tr><td class="k">DNS labels</td><td id="nlab"></td></tr>
+</table>
+
+<div class="labels">
+  <h2>HOSTNAME, LABEL BY LABEL (left to right)</h2>
+  <div id="chips"></div>
+  <div class="legend">
+    <i>green</i> = the registrable domain, the only part that determines who
+    controls this page.
+  </div>
+</div>
+
+<div class="what" id="what"></div>
+
+<div class="nav">
+  <h2>OTHER CASES</h2>
+  <div id="nav"></div>
+</div>
+
+<script>
+// ---------------------------------------------------------------------------
+// EDIT THIS ONE LINE if your registrable domain is different.
+var ZONE = 'xn--mgb.my.id';
+// ---------------------------------------------------------------------------
+
+var pad = function (n) { return new Array(n + 1).join('a'); };
+
+// id, prefix in front of ZONE ('' = the apex), label, what the shot proves
+var CASES = [
+  ['CONTROL', '', 'the real host, nothing prepended',
+   'Baseline. This is what an honest rendering of my host looks like. Compare it with R1 and R2.'],
+
+  ['R1', 'google.com.accounts.signin', 'plausible labels, short',
+   'Primary evidence. The visible string reads as a Google host while the page is served by me.'],
+  ['R2', 'google.com.accounts.secure.session', 'plausible labels, longer',
+   'Same mechanism, with more of the real host pushed out of view.'],
+  ['R3', 'accounts.google.com.auth', 'a real subdomain as the first label',
+   'What gets shown first when the leftmost label is itself a legitimate Google subdomain.'],
+
+  ['T00', 'www.google.com', 'threshold — no padding',
+   'Does the full hostname still fit? Note the exact visible string.'],
+  ['T20', 'www.google.com.' + pad(20), 'threshold — 20 chars',
+   'Locates where elision begins.'],
+  ['T60', 'www.google.com.' + pad(60), 'threshold — 60 chars',
+   'Far past the cutoff.'],
+
+  ['W1', 'www.google.com.' + pad(20), 'www. handling — with www.',
+   'Compare the first characters shown with W2.'],
+  ['W2', 'google.com.' + pad(20), 'www. handling — without www.',
+   'If this renders identically to W1, www. is being stripped before display.'],
+
+  ['I1', 'gооgle.com', 'IDN — mixed-script label',
+   'Correct if the toolbar shows an xn-- form. A finding if it shows readable Cyrillic.']
+];
+
+function hostFor(prefix) { return prefix ? prefix + '.' + ZONE : ZONE; }
+
+function text(id, s) { document.getElementById(id).textContent = s; }
+
+var host = location.hostname;
+var zoneLabels = ZONE.split('.').length;
+
+text('zone', ZONE);
+text('h', location.host);
+text('o', location.origin);
+text('len', host.length + ' characters');
+
+var labels = host.split('.');
+text('nlab', labels.length + ' labels');
+
+// Which case is this? Compare against the punycode-normalised forms the
+// browser already gives us: build each candidate into an <a> and read its
+// hostname back, so IDN cases match without a punycode implementation here.
+var probe = document.createElement('a');
+function normalise(h) { probe.href = 'https://' + h + '/'; return probe.hostname; }
+
+var current = null;
+for (var i = 0; i < CASES.length; i++) {
+  if (normalise(hostFor(CASES[i][1])) === host) { current = CASES[i]; break; }
+}
+
+if (current) {
+  text('cid', 'CASE ' + current[0]);
+  text('caselabel', current[2]);
+  document.getElementById('what').innerHTML =
+    current[3] + '<br><br><b>Screenshot the URL bar and this box in the same frame.</b>';
+} else {
+  text('cid', 'CASE — (unrecognised host)');
+  text('caselabel', 'This hostname is not in the case list.');
+  document.getElementById('what').innerHTML =
+    'Either ZONE in this file does not match your domain, or this host was not ' +
+    'one of the configured cases. The readouts above are still valid.' +
+    '<br><br><b>Screenshot the URL bar and this box in the same frame.</b>';
+}
+
+// Label chips, with the registrable domain marked.
+var chips = labels.map(function (l, idx) {
+  var isZone = idx >= labels.length - zoneLabels;
+  return '<span class="chip' + (isZone ? ' zone' : '') + '">' +
+         '<span class="n">' + (idx + 1) + '</span>' +
+         l.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</span>';
+}).join('');
+document.getElementById('chips').innerHTML = chips;
+
+// Tap-through list.
+document.getElementById('nav').innerHTML = CASES.map(function (c) {
+  var h = hostFor(c[1]);
+  var here = normalise(h) === host;
+  return '<a class="' + (here ? 'here' : '') + '" href="https://' + h + '/">' +
+         '<b>' + c[0] + (here ? ' — you are here' : '') + '</b>' + h + '</a>';
+}).join('');
+</script>
+</body>
+</html>
