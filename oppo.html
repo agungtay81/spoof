@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HeyTap JS bridge surface probe</title>
+<style>
+body{margin:0;padding:14px;font:14px/1.5 system-ui,sans-serif;background:#111;color:#eee}
+h3{margin:0 0 10px;font-size:16px}
+button{display:block;width:100%;padding:.8rem;margin:.4rem 0;font:inherit;
+ background:#1d2033;color:#eee;border:1px solid #39405e;border-radius:9px}
+pre{background:#0d0d18;padding:10px;border-radius:8px;font:12px monospace;
+ white-space:pre-wrap;word-break:break-all;max-height:65vh;overflow:auto}
+.y{color:#5f5}.n{color:#888}
+</style></head><body>
+<h3>HeyTap JS bridge surface probe</h3>
+<button id="b1">1. Which bridge objects exist on THIS origin?</button>
+<button id="b2">2. Probe routing via newCall (read-only methods)</button>
+<pre id="o">ready</pre>
+<script>
+var o = document.getElementById('o');
+function w(s){ o.innerHTML = s + '\n\n' + o.innerHTML; }
+
+// Names recovered from the APK. Read-only / harmless entries only.
+var OBJS = ['securityCheck','hey5JsObjectExtension','sysNightModeManager',
+            'ChatGPTBridge','BrowserCustomHtml','BrowserTempJs',
+            'BrowserPublicJsObject','BrowserPrivateJsObject','BridgeCommonApi',
+            'IFlowPublicJsObject','CommonObj'];
+
+document.getElementById('b1').onclick = function(){
+  var lines = ['=== global objects present on ' + location.origin + ' ==='];
+  // anything injected by the app shows up as a own-property of window
+  OBJS.forEach(function(n){
+    var present = (typeof window[n] !== 'undefined');
+    lines.push((present?'<span class=y>[PRESENT] ':'<span class=n>[absent]  ') + n + '</span>');
+  });
+  lines.push('');
+  lines.push('=== every non-standard window key (bridge transport hunt) ===');
+  var known = {};
+  ['window','self','document','location','navigator','top','parent','frames'].forEach(function(k){known[k]=1;});
+  var found = [];
+  for (var k in window) {
+    try {
+      var v = window[k];
+      if (v && typeof v === 'object' && !known[k] && /^[a-zA-Z_$][\w$]*$/.test(k)) {
+        var ks = Object.getOwnPropertyNames(v);
+        // a java bridge object exposes plain functions and no prototype chain of note
+        if (ks.length && ks.every(function(m){ return typeof v[m] === 'function'; }))
+          found.push(k + '  -> ' + ks.join(', '));
+      }
+    } catch(e){}
+  }
+  lines.push(found.length ? found.join('\n') : '(none matched)');
+  w(lines.join('\n'));
+};
+
+document.getElementById('b2').onclick = function(){
+  var lines = ['=== newCall routing probe ==='];
+  var transport = null;
+  for (var k in window) {
+    try {
+      if (window[k] && typeof window[k].newCall === 'function') { transport = k; break; }
+    } catch(e){}
+  }
+  if (!transport){ w('no object exposing newCall() found on this origin'); return; }
+  lines.push('transport object: window.' + transport);
+  // read-only, non-destructive methods only
+  var probes = [['BrowserPublicJsObject','getAppVersion'],
+                ['BrowserPublicJsObject','getBrand'],
+                ['BridgeCommonApi','getNetworkType'],
+                ['BridgeCommonApi','getLocale'],
+                ['BrowserPrivateJsObject','getBrowserVersion'],
+                ['BrowserPrivateJsObject','isLogin']];
+  probes.forEach(function(p){
+    var r;
+    try { r = window[transport].newCall(p[0] + '.' + p[1], '{}', ''); }
+    catch(e){ r = 'threw: ' + e; }
+    lines.push(p[0] + '.' + p[1] + '  ->  ' + String(r).slice(0,300));
+  });
+  w(lines.join('\n'));
+};
+</script></body></html>
