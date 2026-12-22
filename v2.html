@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HeyTap bridge probe v2</title>
+<style>
+body{margin:0;padding:14px;font:14px/1.5 system-ui,sans-serif;background:#111;color:#eee}
+button{display:block;width:100%;padding:.8rem;margin:.4rem 0;font:inherit;
+ background:#1d2033;color:#eee;border:1px solid #39405e;border-radius:9px;text-align:left}
+pre{background:#0d0d18;padding:10px;border-radius:8px;font:12px monospace;
+ white-space:pre-wrap;word-break:break-all;max-height:62vh;overflow:auto}
+.y{color:#5f5}.r{color:#f77}
+</style></head><body>
+<h3 style="margin:0 0 4px">HeyTap bridge probe v2</h3>
+<div style="color:#888;font-size:12px;margin-bottom:10px">correct runtime names; sensitive values are redacted to length only</div>
+<button id="b0">0. appJsBridge.getAvailableApis()</button>
+<button id="b1">1. Direct calls on window.BrowserPriv / BridgeCommonApi</button>
+<button id="b2">2. Same methods via bridgeProxy.newCall</button>
+<button id="b3">3. Same methods via appJsBridge.callApi</button>
+<button id="b4">4. securityCheck.invoke()</button>
+<pre id="o">ready</pre>
+<script>
+var o=document.getElementById('o');
+function w(s){ o.innerHTML = s+'\n\n'+o.innerHTML; }
+// show shape, never the secret itself
+function safe(v){
+  if (v===undefined) return 'undefined';
+  if (v===null) return 'null';
+  var s = (typeof v==='object') ? JSON.stringify(v) : String(v);
+  if (/no permission|no such method|^\s*$/.test(s)) return s;
+  if (s.length > 24) return '<span class=y>[GRANTED] '+s.length+' chars, starts "'+s.slice(0,12).replace(/</g,'&lt;')+'..."</span>';
+  return '<span class=y>[GRANTED] '+s.replace(/</g,'&lt;')+'</span>';
+}
+// read-only probes: object, method, args
+var P=[['BrowserNormal','getHotSites',[]],
+       ['BrowserPriv','isLogin',[]],
+       ['BrowserPriv','getBrowserInfo',[]],
+       ['BrowserPriv','getUserAgent',[]],
+       ['BrowserPriv','getSession',[]],
+       ['BrowserPriv','getAbtCookies',[]],
+       ['BridgeCommonApi','getNetworkType',[]],
+       ['BridgeCommonApi','getLocale',[]],
+       ['BridgeCommonApi','getDeviceInfo',[]],
+       ['BridgeCommonApi','getToken',[]]];
+
+document.getElementById('b0').onclick=function(){
+  var r; try{ r = window.appJsBridge && window.appJsBridge.getAvailableApis(); }
+  catch(e){ r='threw: '+e; }
+  w('=== appJsBridge.getAvailableApis() ===\n'+String(r).slice(0,4000).replace(/</g,'&lt;'));
+};
+document.getElementById('b1').onclick=function(){
+  var L=['=== direct calls on '+location.hostname+' ==='];
+  P.forEach(function(p){
+    var r; try{
+      var obj=window[p[0]];
+      r = obj ? obj[p[1]].apply(obj,p[2]) : '(object absent)';
+    }catch(e){ r='<span class=r>threw: '+e+'</span>'; }
+    L.push(p[0]+'.'+p[1]+'()  ->  '+safe(r));
+  });
+  w(L.join('\n'));
+};
+document.getElementById('b2').onclick=function(){
+  var L=['=== via bridgeProxy.newCall ==='];
+  P.forEach(function(p){
+    var r; try{ r=window.bridgeProxy.newCall(p[0]+'.'+p[1],'{}',''); }
+    catch(e){ r='threw: '+e; }
+    L.push(p[0]+'.'+p[1]+'  ->  '+safe(r));
+  });
+  w(L.join('\n'));
+};
+document.getElementById('b3').onclick=function(){
+  var L=['=== via appJsBridge.callApi ==='];
+  P.forEach(function(p){
+    var r; try{ r=window.appJsBridge.callApi(p[0]+'.'+p[1],'{}',''); }
+    catch(e){ r='threw: '+e; }
+    L.push(p[0]+'.'+p[1]+'  ->  '+safe(r));
+  });
+  w(L.join('\n'));
+};
+document.getElementById('b4').onclick=function(){
+  var r; try{ r=window.securityCheck.invoke('probe','probe','{}',''); r='returned '+r; }
+  catch(e){ r='threw: '+e; }
+  w('=== securityCheck.invoke ===\n'+String(r).replace(/</g,'&lt;'));
+};
+</script></body></html>
