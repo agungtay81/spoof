@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Opera GX bridge probe</title>
+<style>
+ body{font:14px/1.5 system-ui;margin:1rem;color:#213}
+ h1{font-size:18px;margin:0 0 .2rem} .sub{color:#666;font-size:12px;margin-bottom:1rem}
+ button{display:block;width:100%;padding:.9rem;margin:.4rem 0;border:0;border-radius:.5rem;
+   background:#2b2b3a;color:#fff;font:600 14px system-ui}
+ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f3f7;padding:.6rem;
+   border-radius:.4rem;font-size:12px;max-height:50vh;overflow:auto}
+ .g{color:#0a7a2f;font-weight:700}.r{color:#b00020;font-weight:700}
+</style>
+</head>
+<body>
+<h1>Opera GX bridge probe</h1>
+<div class="sub" id="org"></div>
+<button id="enum" type="button">1 — enumerate bridges on this origin</button>
+<button id="plain" type="button">2 — write file, plain name</button>
+<button id="rtl" type="button">3 — write file, literal U+202E name</button>
+<button id="cd" type="button">4 — write file, raw Content-Disposition</button>
+<pre id="log">ready</pre>
+<script>
+const L = document.getElementById('log');
+let buf = [];
+function log(s){ buf.push(s); L.innerHTML = buf.join('\n'); L.scrollTop = 1e9; }
+document.getElementById('org').textContent = 'origin: ' + location.origin;
+
+const NAMES = ['OperaGXDownloads','OperaGXPageViewClient','OperaGXVideoToPhone',
+               'OperaGXAuth','OperaGXGames','OperaGXGamesCache','OperaGXGamesStorage',
+               'OperaGXHost','OperaGXMods','OperaGXPalette','OperaGXPaletteCss',
+               'OperaGXStore','OperaAriaPalette','Neon'];
+
+document.getElementById('enum').onclick = () => {
+  buf = []; log('--- bridge enumeration on ' + location.origin + ' ---');
+  for (const n of NAMES) {
+    const o = window[n];
+    if (o === undefined) { log('  ' + n.padEnd(24) + ' absent'); continue; }
+    let methods = [];
+    try { for (const k in o) { if (typeof o[k] === 'function') methods.push(k); } } catch(e){}
+    try { Object.getOwnPropertyNames(o).forEach(k=>{
+      try { if (typeof o[k]==='function' && !methods.includes(k)) methods.push(k); } catch(e){}
+    }); } catch(e){}
+    log('  <span class=g>' + n.padEnd(24) + ' PRESENT</span> type=' + (typeof o));
+    if (methods.length) log('      methods: ' + methods.join(', '));
+  }
+};
+
+// Tiny benign payload: a text file saying where it came from.
+function payload(){
+  const body = 'written by ' + location.origin + ' at ' + new Date().toISOString() + '\n';
+  return 'data:text/plain;base64,' + btoa(body);
+}
+
+function call(label, cd, fn){
+  const d = window.OperaGXDownloads;
+  if (!d) { log('<span class=r>' + label + ': OperaGXDownloads absent on this origin</span>'); return; }
+  log('--- ' + label + ' ---');
+  log('  contentDisposition: ' + JSON.stringify(cd));
+  log('  filename:           ' + JSON.stringify(fn));
+  try {
+    if (typeof d.saveBase64FromBlobData === 'function') {
+      d.saveBase64FromBlobData(payload(), cd, fn);
+      log('  <span class=g>called saveBase64FromBlobData() — no exception</span>');
+    } else if (typeof d.postMessage === 'function') {
+      d.postMessage(JSON.stringify({callId:"0", methodName:"SaveBase64FromBlobData",
+        methodParams:{ base64Data: payload(), contentDisposition: cd, filename: fn }}));
+      log('  <span class=g>posted raw SaveBase64FromBlobData — no exception</span>');
+    } else {
+      log('  <span class=r>no callable entry point</span>');
+    }
+  } catch(e) { log('  <span class=r>threw: ' + e + '</span>'); }
+  log('  → check the download notification and the Downloads folder.');
+}
+
+document.getElementById('plain').onclick = () =>
+  call('plain name', null, 'gx-probe-plain.txt');
+
+// U+202E as a literal character, not percent-encoded.
+document.getElementById('rtl').onclick = () =>
+  call('literal U+202E', null, 'gx-probe\u202Egnp.txt');
+
+document.getElementById('cd').onclick = () =>
+  call('raw Content-Disposition', 'attachment;filename="gx-probe-cd.txt"', null);
+</script>
+</body>
+</html>
