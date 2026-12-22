@@ -28,13 +28,30 @@ let buf = [];
 function log(s){ buf.push(s); L.innerHTML = buf.join('\n'); L.scrollTop = 1e9; }
 document.getElementById('org').textContent = 'origin: ' + location.origin;
 
+// Native replies come back as messages on the bridge itself. le4.g() posts
+// {"error":"Forbidden origin"} when the transport guard refuses the call, so the
+// page can read the verdict directly instead of inferring it from the filesystem.
+function attach(name){
+  const o = window[name];
+  if (!o || typeof o.addEventListener !== 'function') return;
+  try {
+    o.addEventListener('message', ev => {
+      let d = ev && ev.data;
+      log('  <span class=g>&lt;&lt;&lt; reply from ' + name + ':</span> ' + String(d).slice(0,400));
+    });
+    log('listener attached to ' + name);
+  } catch(e){ log('<span class=r>listener failed on ' + name + ': ' + e + '</span>'); }
+}
+['OperaGXDownloads','OperaGXPageViewClient','OperaGXVideoToPhone'].forEach(attach);
+
+
 const NAMES = ['OperaGXDownloads','OperaGXPageViewClient','OperaGXVideoToPhone',
                'OperaGXAuth','OperaGXGames','OperaGXGamesCache','OperaGXGamesStorage',
                'OperaGXHost','OperaGXMods','OperaGXPalette','OperaGXPaletteCss',
                'OperaGXStore','OperaAriaPalette','Neon'];
 
 document.getElementById('enum').onclick = () => {
-  buf = []; log('--- bridge enumeration on ' + location.origin + ' ---');
+  log('--- bridge enumeration on ' + location.origin + ' ---');
   for (const n of NAMES) {
     const o = window[n];
     if (o === undefined) { log('  ' + n.padEnd(24) + ' absent'); continue; }
@@ -63,16 +80,16 @@ function call(label, cd, fn){
   try {
     if (typeof d.saveBase64FromBlobData === 'function') {
       d.saveBase64FromBlobData(payload(), cd, fn);
-      log('  <span class=g>called saveBase64FromBlobData() — no exception</span>');
+      log('  called saveBase64FromBlobData() — async, see reply below');
     } else if (typeof d.postMessage === 'function') {
       d.postMessage(JSON.stringify({callId:"0", methodName:"SaveBase64FromBlobData",
         methodParams:{ base64Data: payload(), contentDisposition: cd, filename: fn }}));
-      log('  <span class=g>posted raw SaveBase64FromBlobData — no exception</span>');
+      log('  posted raw SaveBase64FromBlobData — async, see reply below');
     } else {
       log('  <span class=r>no callable entry point</span>');
     }
   } catch(e) { log('  <span class=r>threw: ' + e + '</span>'); }
-  log('  → check the download notification and the Downloads folder.');
+  log('  → waiting for native reply (a silent result means no reply at all)…');
 }
 
 document.getElementById('plain').onclick = () =>
