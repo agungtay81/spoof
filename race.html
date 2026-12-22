@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HeyTap bridge gate race window</title>
+<style>
+body{margin:0;padding:14px;font:14px/1.5 system-ui,sans-serif;background:#111;color:#eee}
+#v{font:600 20px system-ui;padding:12px;border-radius:9px;margin-bottom:10px;text-align:center}
+.open{background:#4a1111;color:#f88}.shut{background:#11331a;color:#8f8}
+pre{background:#0d0d18;padding:10px;border-radius:8px;font:12px monospace;
+ white-space:pre-wrap;max-height:60vh;overflow:auto}
+</style></head><body>
+<div id="v" class="shut">starting…</div>
+<pre id="o"></pre>
+<script>
+// Polls ONE harmless privileged method from page load and records exactly when
+// the access gate starts refusing. No secrets are read or printed.
+var t0 = Date.now(), o = document.getElementById('o'), v = document.getElementById('v');
+var openCount = 0, shutCount = 0, firstOpen = null, lastOpen = null, log = [], done = false;
+
+function probe(){
+  var ms = Date.now() - t0, state, detail = '';
+  try {
+    var r = window.BrowserPriv.isLogin();       // zero-arg, returns boolean, reads nothing sensitive
+    state = 'OPEN'; detail = 'returned ' + r;
+    openCount++; if (firstOpen === null) firstOpen = ms; lastOpen = ms;
+  } catch (e) {
+    state = String(e).indexOf('no permission') > -1 || String(e).indexOf('Java exception') > -1
+          ? 'SHUT' : 'ERR';
+    detail = String(e).slice(0, 90);
+    if (state === 'SHUT') shutCount++;
+  }
+  if (log.length < 400) log.push(String(ms).padStart(6) + ' ms  ' + state + '  ' + detail);
+  render(state);
+  if (ms > 30000 && !done){ done = true; clearInterval(iv); render(state, true); }
+}
+
+function render(state, final){
+  v.className = openCount > 0 ? 'open' : 'shut';
+  v.textContent = openCount > 0
+    ? 'GATE WAS OPEN — ' + openCount + ' calls succeeded'
+    : 'gate shut (' + shutCount + ' refusals)';
+  o.textContent =
+    'origin: ' + location.origin + '\n' +
+    'open:   ' + openCount + '   shut: ' + shutCount + '\n' +
+    (firstOpen !== null ? 'window: ' + firstOpen + ' ms .. ' + lastOpen + ' ms\n' : '') +
+    (final ? '--- 30s elapsed, stopped ---\n' : '') +
+    '\n' + log.join('\n');
+}
+
+probe();                       // first call as early as possible
+var iv = setInterval(probe, 10);
+</script></body></html>
