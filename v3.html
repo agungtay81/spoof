@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HeyTap bridge probe v3 (diagnostic)</title>
+<style>
+body{margin:0;padding:14px;font:14px/1.5 system-ui,sans-serif;background:#111;color:#eee}
+button{display:block;width:100%;padding:.8rem;margin:.4rem 0;font:inherit;
+ background:#1d2033;color:#eee;border:1px solid #39405e;border-radius:9px;text-align:left}
+pre{background:#0d0d18;padding:10px;border-radius:8px;font:12px monospace;
+ white-space:pre-wrap;word-break:break-all;max-height:62vh;overflow:auto}
+</style></head><body>
+<h3 style="margin:0 0 4px">HeyTap bridge probe v3</h3>
+<div style="color:#888;font-size:12px;margin-bottom:10px">diagnostic: raw errors, async callbacks, no HTML in the value path</div>
+<button id="b0">0. getAvailableApis() — properly serialized</button>
+<button id="b1">1. Shape of BrowserPriv / BridgeCommonApi members</button>
+<button id="b2">2. Direct calls — raw exception text</button>
+<button id="b3">3. Async: newCall + callApi with a real callback</button>
+<pre id="o">ready</pre>
+<script>
+var o=document.getElementById('o');
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+function w(s){ o.textContent = s + '\n\n' + o.textContent; }   // textContent: no HTML ever
+
+var P=[['BrowserNormal','getHotSites'],
+       ['BrowserPriv','isLogin'],
+       ['BrowserPriv','getBrowserInfo'],
+       ['BrowserPriv','getUserAgent'],
+       ['BrowserPriv','getSession'],
+       ['BridgeCommonApi','getNetworkType'],
+       ['BridgeCommonApi','getLocale'],
+       ['BridgeCommonApi','getToken']];
+
+// redact: never print a secret, only its shape
+function shape(v){
+  if (v===undefined) return 'undefined';
+  if (v===null) return 'null';
+  var t=typeof v;
+  var s = (t==='object') ? JSON.stringify(v) : String(v);
+  if (/no permission|no such method/.test(s)) return 'DENIED: '+s;
+  if (s.length===0) return '(empty string)';
+  if (s.length>24) return 'VALUE['+t+'] len='+s.length+' head='+JSON.stringify(s.slice(0,16));
+  return 'VALUE['+t+'] '+JSON.stringify(s);
+}
+
+document.getElementById('b0').onclick=function(){
+  var out;
+  try {
+    var r = window.appJsBridge.getAvailableApis();
+    try { out = JSON.stringify(r, null, 1); } catch(e){ out = 'unstringifiable; keys=' + Object.getOwnPropertyNames(r).join(', '); }
+  } catch(e){ out = 'THREW: ' + e; }
+  w('=== getAvailableApis() ===\n' + String(out).slice(0,6000));
+};
+
+document.getElementById('b1').onclick=function(){
+  var L=['=== member shape (is it a real Java bridge or a JS shim?) ==='];
+  ['BrowserPriv','BridgeCommonApi','bridgeProxy','appJsBridge','securityCheck'].forEach(function(n){
+    var ob = window[n];
+    if (!ob){ L.push(n+': ABSENT'); return; }
+    L.push(n+': typeof='+typeof ob+'  proto='+Object.prototype.toString.call(ob)
+            +'  ownKeys='+Object.getOwnPropertyNames(ob).length);
+    var k = Object.getOwnPropertyNames(ob)[0];
+    if (k) L.push('   first member "'+k+'" typeof='+typeof ob[k]
+            +'  src='+String(ob[k]).replace(/\s+/g,' ').slice(0,120));
+  });
+  w(L.join('\n'));
+};
+
+document.getElementById('b2').onclick=function(){
+  var L=['=== direct calls, RAW outcome ==='];
+  P.forEach(function(p){
+    var line = p[0]+'.'+p[1]+'() -> ';
+    try {
+      var ob = window[p[0]];
+      if (!ob) { L.push(line+'OBJECT ABSENT'); return; }
+      if (typeof ob[p[1]] !== 'function') { L.push(line+'NOT A FUNCTION (typeof '+typeof ob[p[1]]+')'); return; }
+      L.push(line + shape(ob[p[1]]()));
+    } catch(err) {
+      L.push(line + 'THREW: ' + err);     // raw, unwrapped
+    }
+  });
+  w(L.join('\n'));
+};
+
+document.getElementById('b3').onclick=function(){
+  var L=['=== async probe: results arrive via callback ==='];
+  var n=0;
+  window.__probeCb = function(){
+    L.push('  __probeCb fired with: ' + shape(arguments.length===1?arguments[0]:[].slice.call(arguments)));
+    w(L.join('\n'));
+  };
+  P.forEach(function(p){
+    var m=p[0]+'.'+p[1];
+    try { L.push('newCall('+m+') sync-> '+shape(window.bridgeProxy.newCall(m,'{}','__probeCb'))); }
+    catch(e){ L.push('newCall('+m+') THREW: '+e); }
+    try { L.push('callApi('+m+') sync-> '+shape(window.appJsBridge.callApi(m,'{}','__probeCb'))); }
+    catch(e){ L.push('callApi('+m+') THREW: '+e); }
+  });
+  L.push('(waiting 3s for any async callback...)');
+  w(L.join('\n'));
+};
+</script></body></html>
